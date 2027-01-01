@@ -3,7 +3,7 @@ import { t, tOr, getLang } from '../core/i18n.ts';
 import { cfg, resetSettings, setSetting } from '../core/settings.ts';
 import { store } from '../core/store.ts';
 import { archive } from '../core/archive.ts';
-import { VERSION, REPO_URL, SITE, desktop, isArtifact } from '../core/platform.ts';
+import { VERSION, REPO_URL, SITE, desktop, isArtifact, reloadApp } from '../core/platform.ts';
 import { checkUpdate, applyUpdate, updateState, updateTitle } from '../core/update.ts';
 import { parsePgn, PgnError } from '../chess/pgn.ts';
 import { BOTS } from '../chess/bots.ts';
@@ -177,7 +177,7 @@ actions.wipe = () =>
     t('settings.wipe'),
     () => {
       store.clear();
-      location.reload();
+      reloadApp();
     },
     true,
   );

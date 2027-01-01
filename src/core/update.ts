@@ -1,6 +1,6 @@
 import { store } from './store.ts';
 import { cmpVersion, pickAsset, type Asset } from './semver.ts';
-import { VERSION, TARGET, REPO, REPO_URL, desktop, isAndroidApp, plat } from './platform.ts';
+import { VERSION, TARGET, REPO, REPO_URL, desktop, isAndroidApp, plat, reloadApp } from './platform.ts';
 import { t, uiText } from './i18n.ts';
 
 /**
@@ -93,9 +93,14 @@ async function initWeb() {
     });
   };
   setTimeout(() => void warm(), 6000);
+  let hadController = !!sw.controller;
   sw.addEventListener('controllerchange', () => {
-    if (reloading) location.reload();
-    else setTimeout(() => void warm(), 3000);
+    if (reloading) return reloadApp();
+    // Another tab switched this browser to a newer build. This tab keeps running the one it loaded (the worker still
+    // serves its files) and says that one reload brings it up to date.
+    if (hadController) void announce();
+    hadController = true;
+    setTimeout(() => void warm(), 3000);
   });
   // A newer build finished downloading during an earlier visit: switch to it now, before anything is in progress.
   let swapped = 0;
@@ -267,11 +272,29 @@ export async function checkUpdate(manual = false) {
 export function applyUpdate() {
   if (state.kind === 'restart') desktop?.install();
   else if (state.kind === 'reload') {
-    if (swap()) setTimeout(() => location.reload(), 4000);
-    else location.reload();
+    if (swap()) setTimeout(reloadApp, 4000);
+    else reloadApp();
   }
 }
+/**
+ * A part of the app that loads on demand could not be fetched: the site moved on to a build whose files have other
+ * names. One reload brings the page to that build; the timestamp keeps a real outage from turning into a reload loop.
+ */
+function onStaleChunk(e: Event) {
+  if (TARGET !== 'web' || navigator.onLine === false) return;
+  let last = 0;
+  try {
+    last = +(sessionStorage.getItem('simoom.stale') ?? 0);
+    if (Date.now() - last > 120e3) sessionStorage.setItem('simoom.stale', String(Date.now()));
+  } catch {
+    return;
+  }
+  if (Date.now() - last <= 120e3) return;
+  e.preventDefault();
+  reloadApp();
+}
 export function initUpdates() {
+  addEventListener('vite:preloadError', onStaleChunk);
   if (TARGET === 'artifact') return;
   if (desktop) initDesktop();
   else if (isAndroidApp) setTimeout(() => void viaGitHub(false), 5000);

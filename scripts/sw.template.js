@@ -2,6 +2,7 @@
  * SIMOOM service worker (filled in at build time).
  * - The app shell is stored at install, so the game opens offline and a visit never mixes files from two versions.
  * - A new version installs in the background and waits; the page asks it to take over ("skip") and then reloads.
+ * - The files of the version before this one are kept, so a tab still running it keeps working until it reloads.
  */
 const BUILD = '__BUILD__';
 const SHELL = 'simoom-shell-' + BUILD;
@@ -26,8 +27,12 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     (async () => {
-      const keep = new Set([SHELL, STATIC, FONTS]);
-      for (const k of await caches.keys()) if (k.startsWith('simoom-') && !keep.has(k)) await caches.delete(k);
+      // Cache names come back in the order they were made: the shell made just before this one belongs to the version
+      // that other open tabs may still be running.
+      const names = await caches.keys();
+      const previous = names.filter((k) => k.startsWith('simoom-shell-') && k !== SHELL).pop();
+      const keep = new Set([SHELL, STATIC, FONTS, previous]);
+      for (const k of names) if (k.startsWith('simoom-') && !keep.has(k)) await caches.delete(k);
       await self.clients.claim();
     })(),
   );
@@ -80,5 +85,16 @@ self.addEventListener('fetch', (e) => {
   if (/^(models|engine|data)\//.test(path)) e.respondWith(stored(STATIC, req));
   else if (/^assets\/.*\.woff2$/.test(path))
     e.respondWith(caches.match(req, { cacheName: SHELL }).then((hit) => hit || stored(FONTS, req)));
-  else e.respondWith(caches.match(req, { cacheName: SHELL }).then((hit) => hit || fetch(req)));
+  else e.respondWith(shell(req));
 });
+/** A file of the app itself: this version's copy, else the previous version's (asked for by a tab that has not reloaded yet). */
+async function shell(req) {
+  const hit = await caches.match(req, { cacheName: SHELL });
+  if (hit) return hit;
+  for (const k of await caches.keys()) {
+    if (!k.startsWith('simoom-shell-') || k === SHELL) continue;
+    const old = await caches.match(req, { cacheName: k });
+    if (old) return old;
+  }
+  return fetch(req);
+}

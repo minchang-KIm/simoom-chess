@@ -45,3 +45,11 @@ export function plat(): Plat {
           : 'linux';
   return isAndroidApp ? 'android' : 'web';
 }
+
+let leaving = false;
+/** Reload on purpose (an update, a reset). The "leave this page?" guard of an online game stays out of the way. */
+export function reloadApp() {
+  leaving = true;
+  location.reload();
+}
+export const reloadingApp = () => leaving;

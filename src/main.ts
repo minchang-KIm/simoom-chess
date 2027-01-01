@@ -3,7 +3,7 @@ import { $, html, mount } from './core/html.ts';
 import { t, setLang } from './core/i18n.ts';
 import { cfg, onSetting, setSetting, type Settings } from './core/settings.ts';
 import { store } from './core/store.ts';
-import { TARGET, desktop } from './core/platform.ts';
+import { TARGET, desktop, reloadApp, reloadingApp } from './core/platform.ts';
 import { initUpdates, onUpdateChange, updateBanner, updateState } from './core/update.ts';
 import { Stage, type Quality } from './scene/stage';
 import { Game, type GameEvent } from './app/game.ts';
@@ -47,7 +47,7 @@ function fatal(key: string) {
   const b = document.createElement('button');
   b.className = 'btn primary';
   b.textContent = t('err.reload');
-  b.onclick = () => location.reload();
+  b.onclick = reloadApp;
   boot.append(b);
 }
 /** Web fonts that are drawn into textures (piece markers) must be ready first; never wait long for them. */
@@ -192,7 +192,7 @@ async function boot() {
       html`<h2>${t('err.lost')}</h2>
         <div class="row end"><button class="btn primary" id="reload" autofocus>${t('err.reload')}</button></div>`,
     );
-    $('#reload').onclick = () => location.reload();
+    $('#reload').onclick = reloadApp;
   };
 
   onSetting((k) => {
@@ -292,7 +292,7 @@ async function boot() {
 
   if (TARGET === 'web' && !desktop)
     addEventListener('beforeunload', (e) => {
-      if (game.mode === 'online' && !game.over) e.preventDefault();
+      if (game.mode === 'online' && !game.over && !reloadingApp()) e.preventDefault();
     });
   // Test hook, enabled only by a local storage flag or in development.
   if (import.meta.env.DEV || store.get('dev.hook'))
