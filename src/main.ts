@@ -31,6 +31,7 @@ import {
   linkError,
   linkStatus,
   onlineFresh,
+  probeOnline,
   onlineStarted,
   resumeOnline,
 } from './app/online.ts';
@@ -73,6 +74,7 @@ async function boot() {
         $('#boot-bar').style.width = `${Math.round(k * 100)}%`;
       }),
       fontsReady(),
+      probeOnline(true),
     ]);
   } catch {
     return fatal('err.load');
@@ -116,6 +118,10 @@ async function boot() {
     $('#codex').hidden = true;
     $('#home').hidden = false;
     renderHome();
+    // Another tab may have taken up or let go of the saved online game since this tab last looked.
+    void probeOnline().then((changed) => {
+      if (changed && homeShown()) renderHome();
+    });
     layout();
     void stage.setBoard(startBoard()).then(() => {
       if (homeShown()) stage.setView('orbit');

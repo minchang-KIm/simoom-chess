@@ -1,7 +1,8 @@
-import { store } from '../core/store.ts';
+import { tabStore } from '../core/store.ts';
 import { openMesh, type Mesh } from './mesh.ts';
 import { Matcher, PeerGame, PROTO, TCS, genCode, normCode, type Saved } from './peergame.ts';
 import type { Link, LinkEvents, Side } from './link.ts';
+import { freeSeat, holdSeat, p2pSeat, seatTaken } from './seat.ts';
 
 interface Resume {
   code: string;
@@ -45,6 +46,7 @@ export class P2PLink implements Link {
     this.matcher = undefined;
     this.opp = null;
     this.refused.clear();
+    freeSeat();
     if (m) await m.leave();
   }
   private fail(code: Parameters<LinkEvents['error']>[0]) {
@@ -128,12 +130,12 @@ export class P2PLink implements Link {
     this.name = name;
     const c = normCode(code);
     if (c.length < 6) return this.ev.error('no-room');
-    void this.enter(c, false, 'r', false);
+    void seatTaken(p2pSeat(c, false)).then((taken) => (taken ? this.ev.error('elsewhere') : this.enter(c, false, 'r', false)));
   }
   async resume() {
-    const r = store.get<Resume>('online.p2p');
+    const r = tabStore.get<Resume>('online.p2p');
     if (!r || typeof r.code !== 'string' || !r.game || r.game.over || Date.now() - r.at > 2 * 3600e3) {
-      store.del('online.p2p');
+      tabStore.del('online.p2p');
       return false;
     }
     this.name = r.game.name;
@@ -145,8 +147,8 @@ export class P2PLink implements Link {
     const g = this.game;
     if (!g?.started || !this.opp) return;
     this.savedAt = Date.now();
-    if (g.over) store.del('online.p2p');
-    else store.set('online.p2p', { code: this.code, oppUser: this.opp.user, game: g.snapshot(), at: this.savedAt } satisfies Resume);
+    if (g.over) tabStore.del('online.p2p');
+    else tabStore.set('online.p2p', { code: this.code, oppUser: this.opp.user, game: g.snapshot(), at: this.savedAt } satisfies Resume);
   }
   private async enter(code: string, host: boolean, color: Side | 'r', fromLobby: boolean, resume?: Resume) {
     await this.close();
@@ -157,6 +159,7 @@ export class P2PLink implements Link {
     if (!o) return;
     const { mesh, run } = o;
     const ev = this.ev;
+    holdSeat(p2pSeat(code, host));
     const game = (this.game = new PeerGame({
       host,
       name: this.name,
@@ -181,7 +184,7 @@ export class P2PLink implements Link {
           ev.clock(c);
         },
         end: (e) => {
-          store.del('online.p2p');
+          tabStore.del('online.p2p');
           ev.end(e);
         },
         draw: () => ev.draw(),
@@ -268,6 +271,7 @@ export class P2PLink implements Link {
   cancel() {
     this.mode = 'idle';
     this.game = undefined;
+    freeSeat();
     void this.close();
   }
   move(uci: string) {
@@ -289,7 +293,8 @@ export class P2PLink implements Link {
     const g = this.game;
     if (g?.started && !g.over) g.resign();
     g?.leave();
-    store.del('online.p2p');
+    tabStore.del('online.p2p');
+    freeSeat();
     this.mode = 'idle';
     this.game = undefined;
     void sleep(200).then(() => this.close());

@@ -1,10 +1,11 @@
 import { $, html } from '../core/html.ts';
 import { t } from '../core/i18n.ts';
 import { cfg } from '../core/settings.ts';
-import { store } from '../core/store.ts';
+import { tabStore } from '../core/store.ts';
 import { SITE, TARGET, isArtifact } from '../core/platform.ts';
 import { normCode } from '../net/peergame.ts';
 import type { Link, LinkError, LinkStatus } from '../net/link.ts';
+import { p2pSeat, seatTaken, serverSeat } from '../net/seat.ts';
 import { actions, btn, closeDialog, confirmDialog, copyText, dialog, ref, toast } from './ui.ts';
 import { icon } from './icons.ts';
 import { pick, renderHome } from './home.ts';
@@ -198,28 +199,56 @@ actions.copyInvite = (d) => void copyText(inviteUrl(d.v ?? ''));
 interface P2PSaved {
   code?: string;
   at?: number;
-  game?: { over?: unknown };
+  game?: { over?: unknown; host?: unknown };
 }
 const p2pSaved = () => {
-  const r = store.get<P2PSaved>('online.p2p');
+  const r = tabStore.get<P2PSaved>('online.p2p');
   return r && typeof r.code === 'string' && typeof r.at === 'number' && r.game && !r.game.over && Date.now() - r.at < 2 * 3600e3 ? r : null;
 };
 const serverSaved = () => {
-  const r = store.get<{ token?: string; url?: string }>('online.server');
+  const r = tabStore.get<{ token?: string; url?: string }>('online.server');
   return r && typeof r.token === 'string' && r.token && typeof r.url === 'string' && /^wss?:\/\//.test(r.url)
     ? (r as { token: string; url: string })
     : null;
 };
-export const onlineResumable = () => !isArtifact && !!(p2pSaved() || serverSaved());
+/** The saved game is on the board of another tab of this browser: this tab must not pick it up as well. */
+let elsewhere = false;
+/**
+ * Find out whether another tab is playing the saved game. Resolves true when the answer changed.
+ * With `patient`, a seat this tab itself saved gets a second look: after a reload the old page may still be letting go.
+ */
+export async function probeOnline(patient = false): Promise<boolean> {
+  const seat = () => {
+    const p = p2pSaved(),
+      s = serverSaved();
+    return p ? p2pSeat(normCode(p.code!), !!p.game!.host) : s ? serverSeat(s.token) : '';
+  };
+  const was = elsewhere;
+  let id = seat();
+  elsewhere = !!id && !isArtifact && (await seatTaken(id));
+  if (elsewhere && patient && (tabStore.own('online.p2p') || tabStore.own('online.server'))) {
+    await new Promise((r) => setTimeout(r, 1500));
+    id = seat();
+    elsewhere = !!id && (await seatTaken(id));
+  }
+  return was !== elsewhere;
+}
+export const onlineResumable = () => !isArtifact && !elsewhere && !!(p2pSaved() || serverSaved());
 /** True when the interrupted game is recent enough that picking it up without asking is clearly wanted (a reload). */
 export const onlineFresh = () => {
   const r = p2pSaved();
-  return !isArtifact && !!r && Date.now() - r.at! < 90e3;
+  return !isArtifact && !elsewhere && !!r && Date.now() - r.at! < 90e3;
 };
 export async function resumeOnline() {
   const g = ref.game,
     ev = g.events(),
     s = serverSaved();
+  await probeOnline();
+  if (elsewhere) {
+    toast(t('err.link.elsewhere'), undefined, 6000);
+    if (!$('#home').hidden) renderHome();
+    return;
+  }
   try {
     const link: Link = p2pSaved()
       ? new (await import('../net/p2p.ts')).P2PLink(ev)
@@ -237,8 +266,8 @@ export async function resumeOnline() {
   toast(t('err.link.gone'));
 }
 export function dropOnline() {
-  store.del('online.p2p');
-  store.del('online.server');
+  tabStore.del('online.p2p');
+  tabStore.del('online.server');
   if (!$('#home').hidden) renderHome();
 }
 actions.resumeOnline = () => void resumeOnline();

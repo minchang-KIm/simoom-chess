@@ -6,7 +6,7 @@ export type LinkStatus =
   | { kind: 'room'; code: string; relays: number }
   | { kind: 'join'; code: string; relays: number };
 /** Error codes the interface knows how to explain. */
-export type LinkError = 'offline' | 'blocked' | 'relay' | 'nat' | 'full' | 'no-room' | 'bad-tc' | 'gone' | 'version';
+export type LinkError = 'offline' | 'blocked' | 'relay' | 'nat' | 'full' | 'no-room' | 'bad-tc' | 'gone' | 'version' | 'elsewhere';
 
 export interface LinkEvents {
   status(s: LinkStatus): void;

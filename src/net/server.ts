@@ -1,5 +1,6 @@
-import { store } from '../core/store.ts';
+import { tabStore } from '../core/store.ts';
 import type { Link, LinkEvents, LinkError, Side } from './link.ts';
+import { freeSeat, holdSeat, serverSeat } from './seat.ts';
 
 type Msg = Record<string, unknown> & { t: string };
 const ERRORS: LinkError[] = ['no-room', 'bad-tc', 'full'];
@@ -19,8 +20,8 @@ export class ServerLink implements Link {
   constructor(url: string, ev: LinkEvents) {
     this.url = url;
     this.ev = ev;
-    this.token =
-      store.get<{ token: string; url: string }>('online.server')?.url === url ? store.get<{ token: string }>('online.server')!.token : '';
+    const saved = tabStore.get<{ token: string; url: string }>('online.server');
+    this.token = saved?.url === url && typeof saved.token === 'string' ? saved.token : '';
   }
 
   private get open() {
@@ -102,7 +103,8 @@ export class ServerLink implements Link {
       case 'start': {
         this.token = String(m.token);
         this.code = String(m.code ?? this.code);
-        store.set('online.server', { token: this.token, url: this.url });
+        tabStore.set('online.server', { token: this.token, url: this.url });
+        holdSeat(serverSeat(this.token));
         const over = m.over as { res: Side | 'd'; why: string } | null;
         ev.peer(true);
         return ev.start({
@@ -119,7 +121,7 @@ export class ServerLink implements Link {
       case 'move':
         return ev.move({ uci: String(m.uci), n: m.n as number, clock: m.clock as { w: number; b: number } });
       case 'end':
-        store.del('online.server');
+        tabStore.del('online.server');
         return ev.end({ res: m.res as Side | 'd', why: String(m.why), clock: m.clock as { w: number; b: number } });
       case 'peer':
         return ev.peer(!!m.on);
@@ -131,7 +133,8 @@ export class ServerLink implements Link {
         return ev.rematch();
       case 'gone':
         this.token = '';
-        store.del('online.server');
+        tabStore.del('online.server');
+        freeSeat();
         return ev.error('gone');
       case 'error':
         return ev.error(ERRORS.includes(m.code as LinkError) ? (m.code as LinkError) : 'offline');
@@ -179,7 +182,8 @@ export class ServerLink implements Link {
     this.send({ t: 'leave' });
     this.closed = true;
     this.token = '';
-    store.del('online.server');
+    tabStore.del('online.server');
+    freeSeat();
     clearInterval(this.beat);
     this.ws?.close();
     this.ws = undefined;
