@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.github.com wss: ws://localhost:* ws://127.0.0.1:* data: blob:; media-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; manifest-src 'self'" />
+    <title>SIMOOM 3D 체스</title>
+    <meta
+      name="claude:search"
+      content="SIMOOM은 사막 행성을 무대로 한 3D 애니메이션 체스 게임이다. 소금 유목민 할리트와 지하 군체 녹트라의 석상 기물이 직접 이동하고, 공격과 방어를 주고받으며 부서진다. Stockfish 봇 대전, 침공전, 2인 대국, 관전, 분석판과 게임 리뷰, 기보 보관함, 자유 시점 카메라, 한국어와 영어 설정을 제공한다."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="description" content="석상이 직접 싸우는 사막 행성 3D 체스. Stockfish 봇, 서버 없는 온라인 대전, 기보 분석과 게임 리뷰." />
+    <meta name="theme-color" content="#12151c" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <script type="module" crossorigin src="./assets/index-BpoAbAHN.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-91-azDgn.css">
+  </head>
+  <body>
+    <div id="stage" role="application" aria-label="3D chess board"></div>
+    <div id="boot">
+      <b>SIMOOM</b><span id="boot-msg"></span><i><u id="boot-bar"></u></i>
+    </div>
+
+    <main id="ui">
+      <section id="home" hidden></section>
+      <section id="play" hidden>
+        <aside id="side">
+          <div id="card-top"></div>
+          <div id="panel"></div>
+          <div id="card-bot"></div>
+        </aside>
+        <div id="evalbar" hidden><i></i><b></b></div>
+        <div id="strip"></div>
+        <footer id="dock"></footer>
+      </section>
+      <aside id="codex" hidden></aside>
+    </main>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="modal" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
+    <noscript><p class="noscript">SIMOOM needs JavaScript and WebGL 2. 이 게임은 JavaScript와 WebGL 2가 필요합니다.</p></noscript>
+  </body>
+</html>
