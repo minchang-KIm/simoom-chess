@@ -14,7 +14,8 @@
      ```
 
 4. `Release` 워크플로가 Windows, macOS, Linux, Android 패키지와 웹 묶음을 만들고 GitHub 릴리스로 공개합니다. 태그와 `package.json`의 버전이 다르거나 `CHANGELOG.md`에 해당 절이 없으면 중단됩니다.
-5. 공개된 릴리스가 곧 업데이트 신호입니다. Windows와 Linux AppImage는 스스로 받아 교체하고, macOS·deb·Android는 앱 안에서 새 버전 안내와 내려받기 링크를 보여 줍니다.
+5. 한 번 공개한 버전은 다시 만들지 않습니다. 이미 공개된 버전으로 워크플로를 다시 실행하면 첫 단계에서 멈춥니다. 파일을 바꿔야 하면(서명 키를 나중에 등록한 경우 포함) 버전을 올려 새 릴리스를 냅니다. 설치된 앱은 버전 번호로 업데이트를 판단하므로, 같은 번호의 파일을 바꿔도 기존 사용자에게 전달되지 않습니다.
+6. 공개된 릴리스가 곧 업데이트 신호입니다. Windows와 Linux AppImage는 스스로 받아 교체하고, macOS·deb·Android는 앱 안에서 새 버전 안내와 내려받기 링크를 보여 줍니다.
 
 패키징 파일(`electron-builder.yml`, `desktop/`, `android/`, `scripts/` 등)을 고쳐 `main`에 올리면 `Packages` 워크플로가 네 플랫폼의 패키지를 미리 만들어 봅니다. 결과물은 해당 실행의 Artifacts에서 내려받아 시험할 수 있고, 릴리스로 공개되지는 않습니다.
 
