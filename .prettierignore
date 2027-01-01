@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-*
+release
+desktop/app
+android
+ios
+public
+assets-src
+docs/*.html
+package-lock.json
+LICENSE
+# Translation tables read best as one entry per group, kept by hand.
+src/core/strings.*.ts

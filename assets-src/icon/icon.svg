@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The sun of the salt nomads, eclipsed by the moon of the hive, over the dunes. -->
+  <rect width="512" height="512" fill="#12151c"/>
+  <circle cx="240" cy="214" r="104" fill="#f4ecdd"/>
+  <circle cx="290" cy="188" r="92" fill="#12151c" stroke="#2fdcb8" stroke-width="7"/>
+  <path d="M0 372c92-40 150 22 248-14 96-36 170-40 264 2v152H0z" fill="#d9973f"/>
+  <path d="M0 424c104-30 190 26 300-6 84-24 140-26 212-6v100H0z" fill="#a9712b"/>
+</svg>

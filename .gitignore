@@ -1,7 +1,11 @@
 node_modules
 dist
-android
+dist-*
+release
+desktop/app
 ios
 __pycache__
 .env*
 .DS_Store
+*.jks
+*.keystore

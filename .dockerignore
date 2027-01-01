@@ -1,5 +1,11 @@
 node_modules
 dist
+dist-*
+release
+desktop/app
 .git
+.github
 android
 ios
+assets-src
+docs

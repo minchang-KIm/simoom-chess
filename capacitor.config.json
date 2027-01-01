@@ -1,1 +1,13 @@
-{ "appId": "io.github.simoom.chess", "appName": "SIMOOM", "webDir": "dist", "backgroundColor": "#1c120c" }
+{
+  "appId": "io.github.minchangkim.simoom",
+  "appName": "SIMOOM",
+  "webDir": "dist",
+  "backgroundColor": "#0c0e13",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

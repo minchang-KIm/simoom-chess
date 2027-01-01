@@ -1,42 +1,46 @@
 <!doctype html>
 <html lang="ko">
-<head>
-<meta charset="utf-8">
-<title>SIMOOM 3D 체스</title>
-<meta name="claude:search" content="SIMOOM은 사막 행성을 무대로 한 3D 애니메이션 체스 게임이다. 소금 유목민 할리트와 지하 군체 녹트라의 석상 기물이 직접 이동하고, 공격과 방어를 주고받으며 부서진다. Stockfish 봇 대전, 침공전, 2인 대국, 자유 시점 카메라를 제공한다.">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="석상이 직접 싸우는 사막 행성 3D 체스. Stockfish 봇, 온라인 대전, 자유 시점.">
-<meta name="theme-color" content="#1c120c">
-<link rel="icon" href="./icon.svg" type="image/svg+xml">
-<link rel="manifest" href="./manifest.webmanifest">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@500;700;800&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
-</head>
-<body>
-<div id="stage" aria-label="3D 체스판"></div>
-<div id="load"><b>SIMOOM</b><span id="loadmsg">석상을 깨우는 중</span><i><u id="bar"></u></i></div>
+  <head>
+    <meta charset="utf-8" />
+    <title>SIMOOM 3D 체스</title>
+    <meta
+      name="claude:search"
+      content="SIMOOM은 사막 행성을 무대로 한 3D 애니메이션 체스 게임이다. 소금 유목민 할리트와 지하 군체 녹트라의 석상 기물이 직접 이동하고, 공격과 방어를 주고받으며 부서진다. Stockfish 봇 대전, 침공전, 2인 대국, 관전, 분석판과 게임 리뷰, 기보 보관함, 자유 시점 카메라, 한국어와 영어 설정을 제공한다."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="description" content="석상이 직접 싸우는 사막 행성 3D 체스. Stockfish 봇, 서버 없는 온라인 대전, 기보 분석과 게임 리뷰." />
+    <meta name="theme-color" content="#12151c" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="stage" role="application" aria-label="3D chess board"></div>
+    <div id="boot">
+      <b>SIMOOM</b><span id="boot-msg"></span><i><u id="boot-bar"></u></i>
+    </div>
 
-<section id="menu" hidden>
-  <header><h1>SIMOOM</h1><p>소금의 유목민과 지하의 군체가 맞붙는 전장. 석상이 직접 걷고, 막고, 부서진다.</p></header>
-  <nav id="modes"></nav>
-  <div id="setup"></div>
-</section>
+    <main id="ui">
+      <section id="home" hidden></section>
+      <section id="play" hidden>
+        <aside id="side">
+          <div id="card-top"></div>
+          <div id="panel"></div>
+          <div id="card-bot"></div>
+        </aside>
+        <div id="evalbar" hidden><i></i><b></b></div>
+        <div id="strip"></div>
+        <footer id="dock"></footer>
+      </section>
+      <aside id="codex" hidden></aside>
+    </main>
 
-<section id="hud" hidden>
-  <div class="who" id="top"></div>
-  <div id="moves" aria-label="기보"></div>
-  <div id="navs"><button data-n="first" title="처음">⏮</button><button data-n="prev" title="이전 수">◀</button><button data-n="next" title="다음 수">▶</button><button data-n="last" title="현재">⏭</button><button id="pgn">기보 복사</button></div>
-  <div class="who" id="bot"></div>
-</section>
-<div id="evalbar" hidden><i></i><b></b></div>
-
-<footer id="dock" hidden>
-  <div id="views" role="group" aria-label="시점"></div>
-  <div id="acts" role="group" aria-label="대국 조작"></div>
-</footer>
-<aside id="codex" hidden></aside>
-<div id="toast" role="status"></div>
-<div id="veil" hidden><div id="dlg" role="dialog" aria-modal="true"></div></div>
-<script type="module" src="/src/main.ts"></script>
-</body>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="modal" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
+    <noscript><p class="noscript">SIMOOM needs JavaScript and WebGL 2. 이 게임은 JavaScript와 WebGL 2가 필요합니다.</p></noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>

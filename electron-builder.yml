@@ -1,0 +1,55 @@
+# Desktop packages. Contents are staged by scripts/stage-desktop.mjs into desktop/app.
+appId: io.github.minchangkim.simoom
+productName: SIMOOM
+copyright: Copyright (C) 2027 SIMOOM contributors. Licensed under GPL-3.0-or-later.
+directories:
+  app: desktop/app
+  output: release
+  buildResources: desktop/build
+files:
+  - '**/*'
+asar: true
+# The app is bundled ahead of time: do not install, rebuild or copy any node_modules (see the hook).
+beforeBuild: scripts/skip-node-modules.cjs
+artifactName: SIMOOM-${version}-${os}-${arch}.${ext}
+# Harden the Electron binary itself: it cannot be run as a plain Node.js interpreter or made to load other code.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+  resetAdHocDarwinSignature: true
+publish:
+  provider: github
+  owner: minchang-KIm
+  repo: simoom-chess
+  releaseType: release
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+mac:
+  category: public.app-category.board-games
+  # No Apple Developer ID: the app is ad-hoc signed so it can run on Apple silicon, but Gatekeeper asks on first launch.
+  identity: '-'
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+dmg:
+  sign: false
+linux:
+  category: Game
+  syncDesktopName: true
+  synopsis: Animated 3D chess on a desert world
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]

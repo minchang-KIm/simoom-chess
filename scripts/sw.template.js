@@ -1,0 +1,84 @@
+/*
+ * SIMOOM service worker (filled in at build time).
+ * - The app shell is stored at install, so the game opens offline and a visit never mixes files from two versions.
+ * - A new version installs in the background and waits; the page asks it to take over ("skip") and then reloads.
+ */
+const BUILD = '__BUILD__';
+const SHELL = 'simoom-shell-' + BUILD;
+const STATIC = 'simoom-assets-__ASSETS__';
+const FONTS = 'simoom-fonts-1';
+const FILES = __FILES__;
+/** Big scene files (models, engine, opening names): fetched in the background after the first visit so the game works offline. */
+const WARM = __WARM__;
+const SCOPE = new URL(self.registration.scope);
+const abs = (u) => new URL(u, SCOPE).href;
+const INDEX = abs('./');
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(
+    (async () => {
+      const cache = await caches.open(SHELL);
+      await cache.addAll(FILES.map((u) => new Request(abs(u), { cache: 'reload' })));
+      if (!self.registration.active) await self.skipWaiting(); // first install: there is no older version to protect
+    })(),
+  );
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    (async () => {
+      const keep = new Set([SHELL, STATIC, FONTS]);
+      for (const k of await caches.keys()) if (k.startsWith('simoom-') && !keep.has(k)) await caches.delete(k);
+      await self.clients.claim();
+    })(),
+  );
+});
+self.addEventListener('message', (e) => {
+  if (e.data === 'skip') self.skipWaiting();
+  else if (e.data && e.data.type === 'warm') e.waitUntil(warm(e.data.fonts));
+});
+
+/** Store what the first visit loaded before this worker was in control: the scene files, and the font files the page reports. */
+async function warm(fonts) {
+  const put = async (cache, url) => {
+    if (await cache.match(url)) return;
+    const res = await fetch(url);
+    if (res.status === 200 && res.type === 'basic') await cache.put(url, res);
+  };
+  try {
+    const assets = await caches.open(STATIC);
+    for (const u of WARM) await put(assets, abs(u));
+    const store = await caches.open(FONTS);
+    for (const raw of Array.isArray(fonts) ? fonts.slice(0, 200) : []) {
+      const url = new URL(String(raw), SCOPE);
+      if (url.origin === SCOPE.origin && url.pathname.startsWith(SCOPE.pathname + 'assets/') && url.pathname.endsWith('.woff2'))
+        await put(store, url.href);
+    }
+  } catch {
+    /* offline or out of space: the next visit tries again */
+  }
+}
+
+async function stored(name, req) {
+  const cache = await caches.open(name);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  const res = await fetch(req);
+  if (res.status === 200 && res.type === 'basic') cache.put(req, res.clone()).catch(() => {});
+  return res;
+}
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || req.headers.has('range')) return;
+  const url = new URL(req.url);
+  if (url.origin !== SCOPE.origin || !url.pathname.startsWith(SCOPE.pathname)) return;
+  const path = url.pathname.slice(SCOPE.pathname.length);
+  if (path === 'version.json' || path === 'sw.js') return; // always from the network: this is how updates are noticed
+  if (req.mode === 'navigate') {
+    if (path === '' || path === 'index.html') e.respondWith(caches.match(INDEX, { cacheName: SHELL }).then((hit) => hit || fetch(req)));
+    return;
+  }
+  if (/^(models|engine|data)\//.test(path)) e.respondWith(stored(STATIC, req));
+  else if (/^assets\/.*\.woff2$/.test(path))
+    e.respondWith(caches.match(req, { cacheName: SHELL }).then((hit) => hit || stored(FONTS, req)));
+  else e.respondWith(caches.match(req, { cacheName: SHELL }).then((hit) => hit || fetch(req)));
+});

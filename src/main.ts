@@ -1,146 +1,296 @@
-import './style.css';
-import { Chess, type Move } from 'chess.js';
-import { Stage, type MoveFx, type View, type Quality } from './stage';
-import { MOODS } from './world';
-import { Engine, BOTS, STYLE_KO, choose, uci, type Bot } from './engine';
-import { Net } from './net';
-import { FACTION, LORE, ROLE } from './lore';
-import type { Kind, Side } from './statues';
+import './app/style.css';
+import { $, html, mount } from './core/html.ts';
+import { t, setLang } from './core/i18n.ts';
+import { cfg, onSetting, setSetting, type Settings } from './core/settings.ts';
+import { store } from './core/store.ts';
+import { TARGET, desktop } from './core/platform.ts';
+import { initUpdates, onUpdateChange, updateBanner, updateState } from './core/update.ts';
+import { Stage, type Quality } from './scene/stage';
+import { Game, type GameEvent } from './app/game.ts';
+import { actions, closeDialog, confirmDialog, dialog, initActions, ref, toast } from './app/ui.ts';
+import { pick, relabel, renderHome, resumeGame } from './app/home.ts';
+import {
+  layout,
+  markView,
+  renderCards,
+  renderClocks,
+  renderDock,
+  renderEval,
+  renderLab,
+  renderPanel,
+  renderPlay,
+  renderReviewProgress,
+  ui,
+} from './app/play.ts';
+import { askPromotion, endDialog, maybeTips, openSettings, settingsOpen, startBoard } from './app/dialogs.ts';
+import {
+  acceptInvite,
+  confirmLeave,
+  drawOffer,
+  leaveOnline,
+  linkError,
+  linkStatus,
+  onlineFresh,
+  onlineStarted,
+  resumeOnline,
+} from './app/online.ts';
+import { initInput } from './app/input.ts';
 
-const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const store = { get<T>(k: string, d: T): T { try { const v = localStorage.getItem('simoom.' + k); return v ? { ...d, ...JSON.parse(v) } : d; } catch { return d; } }, set(k: string, v: unknown) { try { localStorage.setItem('simoom.' + k, JSON.stringify(v)); } catch { /* private mode */ } }, del(k: string) { try { localStorage.removeItem('simoom.' + k); } catch { /* ignore */ } } };
-const touch = matchMedia('(pointer:coarse)').matches;
-const cfg = store.get('cfg', { q: (touch ? 'mid' : 'high') as Quality, mood: 'dusk', vol: 0.7, wind: true, pace: 1, cine: true, evalbar: false, name: '', server: '', raid: 0 });
-const save = () => store.set('cfg', cfg);
+setLang(cfg.lang);
+document.title = t('app.title');
 
-type Mode = 'bot' | 'raid' | 'online' | 'local' | 'watch';
-const MODES: [Mode, string, string][] = [['bot', '봇 대전', '기풍이 다른 여덟 상대와 대국'], ['raid', '침공전', '연이어 밀려오는 봇을 차례로 격파'], ['online', '온라인', '자동 매칭 또는 초대 코드'], ['local', '2인 대국', '한 화면에서 번갈아 두기'], ['watch', '관전', '봇끼리의 전투 감상']];
-const TC: Record<string, [number, number] | null> = { 무제한: null, '3+2': [180, 2], '5+3': [300, 3], '10+5': [600, 5], '15+10': [900, 10] };
+function fatal(key: string) {
+  const boot = $('#boot');
+  boot.classList.add('failed');
+  mount($('#boot-msg'), html`${t(key)}`);
+  const b = document.createElement('button');
+  b.className = 'btn primary';
+  b.textContent = t('err.reload');
+  b.onclick = () => location.reload();
+  boot.append(b);
+}
+/** Web fonts that are drawn into textures (piece markers) must be ready first; never wait long for them. */
+const fontsReady = () =>
+  Promise.race([
+    Promise.all([document.fonts.load('700 64px "Simoom Chess"', '\u265A'), document.fonts.load('700 32px "Hahmlet Variable"', 'SIMOOM')]),
+    new Promise((r) => setTimeout(r, 3500)),
+  ]).catch(() => {});
 
-const stage = new Stage($('#stage')), engine = new Engine(); let scout: Engine | undefined;
-const pick = { mode: 'bot' as Mode, bot: 2, bot2: 6, color: 'w' as Side | 'r', tc: '무제한', fen: '' };
+async function boot() {
+  $('#boot-msg').textContent = t('boot.models');
+  let stage: Stage;
+  try {
+    stage = new Stage($('#stage'));
+  } catch {
+    return fatal('err.webgl');
+  }
+  const game = new Game(stage);
+  ref.stage = stage;
+  ref.game = game;
+  try {
+    await Promise.all([
+      stage.load((k) => {
+        $('#boot-bar').style.width = `${Math.round(k * 100)}%`;
+      }),
+      fontsReady(),
+    ]);
+  } catch {
+    return fatal('err.load');
+  }
 
-// ------------------------------------------------------------------ game state
-let g = new Chess(), hist: Move[] = [], start = g.fen(), mode: Mode | null = null, me: Side | null = 'w', bots: Partial<Record<Side, Bot>> = {}, names: Record<Side, string> = { w: '', b: '' }, clock: Record<Side, number> | null = null, inc = 0, lastTick = 0, over: { res: 'w' | 'b' | 'd'; why: string } | null = null, at = 0, sel: string | null = null, hint: string[] = [], turnId = 0, peerUp = true, pre: [string, string] | null = null, evalNow = 0;
-const myTurn = () => !over && mode && at === hist.length && !bots[g.turn()] && (mode !== 'online' || g.turn() === me);
-const boardOf = (c: Chess) => { const m = new Map<string, [Side, Kind]>(); for (const r of c.board()) for (const x of r) if (x) m.set(x.square, [x.color, x.type]); return m; };
-const posAt = (n: number) => { const c = new Chess(start); for (let i = 0; i < n; i++) c.move(hist[i].san); return c; };
+  // ---- settings -> scene
+  const apply: Partial<Record<keyof Settings, () => void>> = {
+    quality: () => stage.setQuality(cfg.quality),
+    mood: () => stage.world.setMood(cfg.mood),
+    brightness: () => stage.setBrightness(cfg.brightness),
+    pace: () => {
+      stage.pace = cfg.pace;
+    },
+    cinematic: () => {
+      stage.cinematic = cfg.cinematic;
+    },
+    shake: () => {
+      stage.allowShake = cfg.shake;
+    },
+    glyphs: () => {
+      stage.glyphs = cfg.glyphs;
+    },
+    coords: () => {
+      stage.world.coords.visible = cfg.coords;
+    },
+    master: () => stage.snd.set({ master: cfg.master, sfx: cfg.sfx, ambient: cfg.ambient, muted: cfg.muted }),
+  };
+  const forced = new URLSearchParams(location.search).get('q');
+  for (const f of Object.values(apply)) f();
+  if (forced === 'high' || forced === 'mid' || forced === 'low') stage.setQuality(forced);
+  ref.portraits = stage.portraits();
 
-function fxOf(m: Move, after: Chess): MoveFx {
-  const f: MoveFx = { from: m.from, to: m.to, side: m.color, kind: m.piece, check: after.isCheck(), mate: after.isCheckmate() };
-  if (m.captured) { f.captured = m.captured; f.capSq = m.isEnPassant() ? m.to[0] + m.from[1] : m.to; } if (m.promotion) f.promo = m.promotion; const r = m.from[1]; if (m.isKingsideCastle()) f.rook = ['h' + r, 'f' + r]; if (m.isQueensideCastle()) f.rook = ['a' + r, 'd' + r]; return f;
-}
-async function begin(o: { mode: Mode; me: Side | null; bots?: Partial<Record<Side, Bot>>; names: Record<Side, string>; tc?: [number, number] | null; fen?: string; moves?: string[]; clock?: Record<Side, number> }) {
-  turnId++; mode = o.mode; me = o.me; bots = o.bots ?? {}; names = o.names; over = null; sel = null; hint = []; pre = null; peerUp = true; g = new Chess(o.fen || undefined); start = g.fen(); hist = []; for (const u of o.moves ?? []) hist.push(g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] })); at = hist.length; clock = o.clock ?? (o.tc ? { w: o.tc[0] * 1000, b: o.tc[0] * 1000 } : null); inc = o.tc ? o.tc[1] * 1000 : 0; lastTick = performance.now();
-  $('#menu').hidden = $('#codex').hidden = true; $('#hud').hidden = $('#dock').hidden = false; closeDlg(); stage.inset(0, 268); stage.pace = cfg.pace; await stage.setBoard(boardOf(g), !hist.length); stage.setView(me === 'b' ? 'black' : mode === 'watch' ? 'orbit' : 'white'); stage.snd.gong(); draw(); if (g.isGameOver()) finish(); else think();
-}
-function commit(u: string, remote = false) {
-  if (over) return false; if (at !== hist.length) void jump(hist.length); let m: Move; const mover = g.turn(); try { m = g.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { return false; } hist.push(m); at = hist.length; sel = null; hint = [];
-  if (clock && mode !== 'online') { if (hist.length > 2) clock[mover] += inc; lastTick = performance.now(); } if (mode === 'online' && !remote) net.send({ t: 'move', uci: u });
-  void stage.play(fxOf(m, g)); draw(); persist(); if (mode !== 'online' && g.isGameOver()) { finish(); return true; } think();
-  if (pre && myTurn()) { const [a, b] = pre; pre = null; if (g.moves({ square: a as any, verbose: true }).some((x) => x.to === b)) setTimeout(() => tryMove(a, b, true), 60); else marks(); } return true;
-}
-function finish(r?: { res: 'w' | 'b' | 'd'; why: string }) {
-  if (over) return; over = r ?? (g.isCheckmate() ? { res: g.turn() === 'w' ? 'b' : 'w', why: '체크메이트' } : { res: 'd', why: g.isStalemate() ? '스테일메이트' : g.isInsufficientMaterial() ? '기물 부족' : g.isThreefoldRepetition() ? '3회 동형 반복' : '50수 규칙' }); turnId++; store.del('game'); engine.stop(); draw();
-  const id = turnId, won = me && over.res === me; if (mode === 'raid' && won) { const i = BOTS.indexOf(bots[me === 'w' ? 'b' : 'w']!); if (i + 1 > cfg.raid) { cfg.raid = i + 1; save(); } }
-  void (stage as any).chain.then(() => setTimeout(() => { if (id === turnId) endDlg(); }, 700));
-}
-async function think() {
-  const id = ++turnId, b = bots[g.turn()]; if (cfg.evalbar && mode !== 'online') void evaluate(id); if (!b || over) return; const fen = g.fen(), t0 = performance.now();
-  try { const r = await engine.go(fen, b.o); if (id !== turnId) return; const mv = choose(fen, r, b); const min = mode === 'watch' ? 500 : 650; const rest = min - (performance.now() - t0); if (rest > 0) await new Promise((k) => setTimeout(k, rest)); while (id === turnId && stage.pending > 0) await new Promise((k) => setTimeout(k, 60)); if (id === turnId) commit(mv); } catch (e) { console.error(e); if (id !== turnId) return; if (engine.failed) toast('체스 엔진을 불러오지 못했습니다. 2인 대국은 이용할 수 있습니다.'); else { const l = g.moves({ verbose: true }); commit(uci(l[Math.floor(Math.random() * l.length)])); } }
-}
-async function evaluate(id: number) { scout ??= new Engine(); const t = g.turn(); try { const r = await scout.go(g.fen(), { depth: 12 }); if (id !== turnId && !over) return; const l = r.lines[0]; if (!l) return; const cp = t === 'w' ? l.cp : -l.cp; evalNow = cp; $('#evalbar i').style.height = 100 / (1 + Math.exp(-cp / 260)) + '%'; $('#evalbar').title = l.mate !== null ? `메이트 ${Math.abs(l.mate)}수` : (cp / 100).toFixed(1); } catch { /* engine missing */ } }
-async function jump(n: number) { n = Math.max(0, Math.min(hist.length, n)); if (n === at) return; const fwd = n === at + 1; const i = at; at = n; sel = null; draw(); if (fwd) void stage.play(fxOf(hist[i], posAt(n))); else await stage.setBoard(boardOf(posAt(n))); }
-function undo() { if (mode === 'online' || !hist.length) return; turnId++; engine.stop(); let k = 1; if (me && bots[me === 'w' ? 'b' : 'w'] && g.turn() === me) k = 2; if (hist.length < k) return; for (let i = 0; i < k; i++) { g.undo(); hist.pop(); } over = null; at = hist.length; sel = null; hint = []; void stage.setBoard(boardOf(g)); draw(); persist(); think(); }
-function persist() { if (mode === 'online' || mode === 'watch' || !mode) return; store.set('game', { mode, me, w: bots.w?.id, b: bots.b?.id, names, clock, inc, start, moves: hist.map(uci) }); }
+  // ---- screens
+  const homeShown = () => !$('#home').hidden;
+  function showHome() {
+    if (game.mode) game.stop();
+    closeDialog(true);
+    ui.sheet = false;
+    $('#play').classList.remove('sheet');
+    $('#play').hidden = true;
+    $('#codex').hidden = true;
+    $('#home').hidden = false;
+    renderHome();
+    layout();
+    void stage.setBoard(startBoard()).then(() => {
+      if (homeShown()) stage.setView('orbit');
+    });
+  }
+  const flip = () => stage.setView(stage.view === 'white' ? 'black' : 'white');
 
-// ------------------------------------------------------------------ input
-function marks() {
-  const l: { sq: string; k: string }[] = []; const last = hist[at - 1]; if (last) l.push({ sq: last.from, k: 'last' }, { sq: last.to, k: 'last' }); const c = at === hist.length ? g : posAt(at); if (c.isCheck()) l.push({ sq: c.findPiece({ type: 'k', color: c.turn() })[0], k: 'check' });
-  if (sel) { l.push({ sq: sel, k: 'sel' }); if (myTurn()) for (const m of g.moves({ square: sel as any, verbose: true })) if (!m.promotion || m.promotion === 'q') l.push({ sq: m.to, k: m.captured ? 'ring' : 'dot' }); } for (const h of hint) l.push({ sq: h, k: 'hint' }); if (pre) l.push({ sq: pre[0], k: 'pre' }, { sq: pre[1], k: 'pre' }); stage.marks(l);
-}
-function tryMove(a: string, b: string, auto = false) {
-  const c = g.moves({ square: a as any, verbose: true }).filter((m) => m.to === b); if (!c.length) return false; if (c[0].promotion && !auto) { dlg(`<h2>승급</h2><p>새로 깎을 석상을 고르십시오.</p><div class="promo">${(['q', 'r', 'b', 'n'] as Kind[]).map((k) => `<button data-k="${k}">${ROLE[k]}</button>`).join('')}</div>`); $('#dlg').querySelectorAll<HTMLElement>('[data-k]').forEach((x) => (x.onclick = () => { closeDlg(); commit(a + b + x.dataset.k); })); return true; } return commit(a + b + (c[0].promotion ? 'q' : ''));
-}
-function click(x: number, y: number) {
-  if (!mode || over || !$('#veil').hidden) return; let q = stage.pick(x, y); const f = stage.pickFloor(x, y); if (mode === 'watch') return; if (at !== hist.length) { void jump(hist.length); return; }
-  if (!myTurn()) { if (mode === 'online' || (me && bots[g.turn()])) { const own = q && g.get(q as any)?.color === me; if (own) { sel = q; pre = null; } else if (sel && q) { pre = [sel, q]; sel = null; } else { pre = null; sel = null; } marks(); } return; }
-  if (sel) { const legal = g.moves({ square: sel as any, verbose: true }).map((m) => m.to as string); if (!(q && legal.includes(q)) && f && legal.includes(f)) q = f; if (q && q !== sel && legal.includes(q)) { tryMove(sel, q); return; } } const p = q && g.get(q as any); sel = p && p.color === g.turn() && q !== sel ? q : null; if (sel) stage.snd.ui(); marks();
-}
-let down: { x: number; y: number; sq: string | null; drag: boolean } | null = null; const cv = stage.r.domElement;
-cv.addEventListener('pointerdown', (e) => { stage.snd.unlock(); if (e.button || !e.isPrimary) { down = null; return; } const q = mode && myTurn() ? stage.pick(e.clientX, e.clientY) : null, own = q && g.get(q as any)?.color === g.turn(); down = { x: e.clientX, y: e.clientY, sq: own ? q : null, drag: false }; if (own) stage.ctl.enabled = false; }, true);
-addEventListener('pointermove', (e) => { if (!down || !e.isPrimary) return; if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 9) { if (down.sq && !down.drag) { sel = down.sq; marks(); } down.drag = true; } });
-addEventListener('pointerup', (e) => { const d = down; down = null; stage.ctl.enabled = true; if (!d || e.target !== cv) return; if (!d.drag) click(e.clientX, e.clientY); else if (d.sq) { const f = stage.pickFloor(e.clientX, e.clientY), q = stage.pick(e.clientX, e.clientY), l = g.moves({ square: d.sq as any, verbose: true }).map((m) => m.to as string); const t = q && l.includes(q) ? q : f && l.includes(f) ? f : null; if (t) tryMove(d.sq, t); else { sel = null; marks(); } } });
-addEventListener('pointercancel', () => { down = null; stage.ctl.enabled = true; });
-addEventListener('keydown', (e) => { if ((e.target as HTMLElement).matches('input,select')) return; const v = VIEWS['1234567'.indexOf(e.key)]; if (v && mode) stage.setView(v[0], sel ?? undefined); else if (e.key === 'ArrowLeft') void jump(at - 1); else if (e.key === 'ArrowRight') void jump(at + 1); else if (e.key === 'Escape') { if (!$('#veil').hidden) closeDlg(); else { sel = null; pre = null; marks(); } } });
+  // ---- game -> interface
+  game.ui = {
+    promote: askPromotion,
+    toast: (key, vars) => toast(t(key, vars)),
+    ended: endDialog,
+    drawOffer,
+    linkStatus,
+    linkError,
+  };
+  let reviewState = game.review.state;
+  const onGame: Record<GameEvent, () => void> = {
+    start: () => {
+      $('#home').hidden = true;
+      $('#codex').hidden = true;
+      $('#play').hidden = false;
+      reviewState = game.review.state;
+      ui.tab = game.mode === 'analysis' ? 'lab' : 'moves';
+      onlineStarted();
+      renderPlay();
+      layout();
+      if (game.mode !== 'online') maybeTips();
+    },
+    move: renderPlay,
+    nav: renderPlay,
+    clock: renderClocks,
+    lab: () => {
+      renderEval();
+      renderLab();
+    },
+    review: () => {
+      const s = game.review.state;
+      if (s !== reviewState) {
+        reviewState = s;
+        if (s !== 'idle') ui.tab = 'review';
+        renderPlay();
+      } else if (s === 'running') renderReviewProgress();
+      else renderPlay();
+    },
+    over: renderPlay,
+    state: () => {
+      renderCards();
+      renderDock();
+    },
+    book: renderPanel,
+  };
+  game.on((e) => onGame[e]());
+  stage.onView = (v) => {
+    markView(v);
+    renderCards();
+    renderEval();
+  };
+  stage.onSlow = () => {
+    const next = ({ high: 'mid', mid: 'low' } as Record<string, Quality | undefined>)[cfg.quality];
+    if (next) {
+      setSetting('quality', next);
+      toast(t('perf.lowered'), undefined, 6000);
+    }
+  };
+  stage.onLost = () => {
+    dialog(
+      html`<h2>${t('err.lost')}</h2>
+        <div class="row end"><button class="btn primary" id="reload" autofocus>${t('err.reload')}</button></div>`,
+    );
+    $('#reload').onclick = () => location.reload();
+  };
 
-// ------------------------------------------------------------------ interface
-const VIEWS: [View, string][] = [['white', '백'], ['black', '흑'], ['top', '위'], ['side', '옆'], ['low', '지면'], ['piece', '기물'], ['orbit', '회전']];
-const GL: Record<Kind, string> = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' }, VAL: Record<Kind, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const fmt = (ms: number) => { const s = Math.max(0, ms) / 1000; return s < 20 ? s.toFixed(1) : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
-function strip(el: HTMLElement, c: Side) { const cap = hist.slice(0, at).filter((m) => m.color === c && m.captured).map((m) => m.captured!).sort((a, b) => VAL[b] - VAL[a]); const val = (s: Side) => [...boardOf(posAt(at)).values()].filter((x) => x[0] === s).reduce((a, x) => a + VAL[x[1]], 0); const df = val(c) - val(c === 'w' ? 'b' : 'w'); el.className = 'who' + (!over && g.turn() === c ? ' on' : ''); el.innerHTML = `<b><i class="${c}"></i>${esc(names[c])}</b><small>${cap.map((k) => GL[k]).join('')}${df > 0 ? ' +' + df : ''}${mode === 'online' && c !== me && !peerUp ? ' 연결 끊김' : ''}</small>${clock ? `<time data-c="${c}">${fmt(clock[c])}</time>` : ''}`; }
-function draw() {
-  if (!mode) return; const low: Side = me === 'b' ? 'b' : 'w'; strip($('#top'), low === 'w' ? 'b' : 'w'); strip($('#bot'), low); const o = start.split(' ')[1] === 'b' ? 1 : 0; $('#moves').innerHTML = (o ? '<span>1</span><button disabled>…</button>' : '') + hist.map((m, i) => `${(i + o) % 2 ? '' : `<span>${(i + o) / 2 + 1}</span>`}<button data-i="${i + 1}" class="${i + 1 === at ? 'cur' : ''}">${m.san}</button>`).join(''); $('#moves .cur')?.scrollIntoView({ block: 'nearest' });
-  const A: [string, string, boolean][] = over ? [['again', mode === 'online' ? '재대국' : '다시 하기', true]] : mode === 'online' ? [['draw', '무승부 제안', true], ['resign', '기권', true]] : [['undo', '되돌리기', mode !== 'watch' && hist.length > 0], ['hint', '힌트', !!myTurn()], ...(mode === 'watch' ? [] : [['resign', '기권', true] as [string, string, boolean]])]; A.push(['set', '설정', true], ['menu', '메뉴', true]); $('#acts').innerHTML = A.map(([k, t, on]) => `<button data-a="${k}" ${on ? '' : 'disabled'}>${t}</button>`).join(''); $('#evalbar').hidden = !cfg.evalbar || mode === 'online'; marks();
-}
-$('#moves').onclick = (e) => { const i = (e.target as HTMLElement).dataset.i; if (i) void jump(+i); };
-$('#navs').onclick = (e) => { const n = (e.target as HTMLElement).dataset.n; if (n) void jump(n === 'first' ? 0 : n === 'prev' ? at - 1 : n === 'next' ? at + 1 : hist.length); };
-$('#pgn').onclick = () => { g.setHeader('Event', 'SIMOOM'); g.setHeader('White', names.w); g.setHeader('Black', names.b); if (over) g.setHeader('Result', over.res === 'd' ? '1/2-1/2' : over.res === 'w' ? '1-0' : '0-1'); navigator.clipboard.writeText(g.pgn()).then(() => toast('PGN을 복사했습니다.'), () => toast('이 환경에서는 복사할 수 없습니다.')); };
-$('#views').innerHTML = VIEWS.map(([v, t], i) => `<button data-v="${v}" title="시점 ${i + 1}">${t}</button>`).join(''); $('#views').onclick = (e) => { const v = (e.target as HTMLElement).dataset.v as View; if (v) stage.setView(v, sel ?? undefined); }; stage.onView = (v) => document.querySelectorAll<HTMLElement>('#views button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
-$('#acts').onclick = async (e) => { const a = (e.target as HTMLElement).dataset.a; if (a === 'undo') undo(); else if (a === 'hint') { const id = turnId; toast('수를 읽는 중'); scout ??= new Engine(); try { const r = await scout.go(g.fen(), { movetime: 700 }); if (id === turnId) { hint = [r.best.slice(0, 2), r.best.slice(2, 4)]; marks(); } } catch { toast('엔진을 사용할 수 없습니다.'); } } else if (a === 'resign') confirmDlg('기권하시겠습니까?', '기권', () => { if (mode === 'online') net.send({ t: 'resign' }); else { const c = me ?? g.turn(); finish({ res: c === 'w' ? 'b' : 'w', why: '기권' }); } }); else if (a === 'draw') { net.send({ t: 'draw' }); toast('무승부를 제안했습니다.'); } else if (a === 'again') again(); else if (a === 'set') settings(); else if (a === 'menu') { if (mode === 'online' && !over) confirmDlg('대국을 떠나면 패배로 기록됩니다.', '떠나기', home); else home(); } };
-let tt = 0; function toast(s: string) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(tt); tt = window.setTimeout(() => t.classList.remove('on'), 2600); }
-function dlg(h: string) { $('#dlg').innerHTML = h; $('#veil').hidden = false; ($('#dlg button') as HTMLElement | null)?.focus({ preventScroll: true }); } function closeDlg() { $('#veil').hidden = true; }
-function confirmDlg(t: string, ok: string, f: () => void) { dlg(`<h2>${t}</h2><div class="row end"><button id="no">취소</button><button class="go" id="ok">${ok}</button></div>`); $('#no').onclick = closeDlg; $('#ok').onclick = () => { closeDlg(); f(); }; }
-function endDlg() { if (!over || !mode) return; const w = over.res, t = w === 'd' ? '무승부' : me ? (w === me ? '승리' : '패배') : `${FACTION[w]} 승리`; const i = mode === 'raid' ? BOTS.indexOf(bots[me === 'w' ? 'b' : 'w']!) : -1, nx = i >= 0 && w === me && i < 7; dlg(`<h2>${t}</h2><p>${over.why}. 총 ${Math.ceil(hist.length / 2)}수.${nx ? ` 다음 침공자는 ${BOTS[i + 1].title} ${BOTS[i + 1].name}입니다.` : i === 7 && w === me ? ' 모든 침공을 막아 냈습니다.' : ''}</p><div class="row end"><button id="stay">판 보기</button><button id="hm">메뉴</button><button class="go" id="ag">${nx ? '다음 침공' : mode === 'online' ? '재대국' : '다시 하기'}</button></div>`); $('#stay').onclick = closeDlg; $('#hm').onclick = home; $('#ag').onclick = () => { closeDlg(); if (nx) raid(i + 1); else again(); }; }
-function again() { if (mode === 'online') { net.send({ t: 'rematch' }); toast('재대국을 요청했습니다.'); } else if (mode === 'raid') raid(BOTS.indexOf(bots.b ?? bots.w!)); else launch(); }
-const nick = () => cfg.name.trim() || '나';
-const raid = (i: number) => begin({ mode: 'raid', me: 'w', bots: { b: BOTS[i] }, names: { w: nick(), b: `${BOTS[i].name} (${BOTS[i].label})` }, tc: null });
-function launch() {
-  const tc = TC[pick.tc], b = BOTS[pick.bot], b2 = BOTS[pick.bot2], nm = (x: Bot) => `${x.name} (${x.label})`; if (pick.mode === 'bot') { const c: Side = pick.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pick.color; const o: Side = c === 'w' ? 'b' : 'w'; void begin({ mode: 'bot', me: c, bots: { [o]: b }, names: { [c]: nick(), [o]: nm(b) } as Record<Side, string>, tc }); }
-  else if (pick.mode === 'raid') void raid(Math.min(cfg.raid, 7)); else if (pick.mode === 'watch') void begin({ mode: 'watch', me: null, bots: { w: b, b: b2 }, names: { w: nm(b), b: nm(b2) } }); else if (pick.mode === 'local') { try { new Chess(pick.fen || undefined); } catch { toast('FEN 형식이 올바르지 않습니다.'); return; } void begin({ mode: 'local', me: null, names: { w: '할리트', b: '녹트라' }, tc, fen: pick.fen }); }
-}
-function home() { if (mode === 'online') net.send({ t: 'leave' }); net.done(); turnId++; mode = null; over = null; engine.stop(); closeDlg(); $('#hud').hidden = $('#dock').hidden = $('#evalbar').hidden = $('#codex').hidden = true; $('#menu').hidden = false; stage.inset(460, 0); stage.marks([]); void stage.setBoard(boardOf(new Chess())); stage.setView('orbit'); menu(); }
-const seg = (id: string, o: [string, string][], v: string) => o.map(([k, t]) => `<button data-${id}="${k}" aria-pressed="${k === v}">${t}</button>`).join('');
-const botGrid = (id: string, v: number) => `<div class="bots">${BOTS.map((b, i) => `<button data-${id}="${i}" aria-pressed="${i === v}"><b>${b.name}</b><small>${b.title}</small><small>${b.label}, ${STYLE_KO[b.style]}</small></button>`).join('')}</div>`;
-function menu() {
-  const m = pick.mode, sv = store.get<any>('game', {}); $('#modes').innerHTML = MODES.map(([k, t, d]) => `<button data-m="${k}" aria-pressed="${k === m}"><b>${t}</b><span>${d}</span></button>`).join(''); const tc = `<div class="row"><label>시간</label>${seg('tc', Object.keys(TC).map((k) => [k, k]), pick.tc)}</div>`; let h = '';
-  if (m === 'bot') h = `${botGrid('b', pick.bot)}<p class="quote">“${BOTS[pick.bot].line}”</p><div class="row"><label>진영</label>${seg('c', [['w', '백 할리트'], ['b', '흑 녹트라'], ['r', '무작위']], pick.color)}</div>${tc}<div class="row"><button class="go" data-go>대국 시작</button></div>`;
-  else if (m === 'raid') { const i = Math.min(cfg.raid, 7); h = `<p>${cfg.raid >= 8 ? '모든 침공을 막아 냈습니다. 마지막 상대에게 다시 도전할 수 있습니다.' : `${i + 1}번째 침공: ${BOTS[i].title} ${BOTS[i].name} (${BOTS[i].label}, ${STYLE_KO[BOTS[i].style]})`}</p><p class="quote">“${BOTS[i].line}”</p><div class="row"><button class="go" data-go>요격 개시</button>${cfg.raid ? '<button data-reset>처음부터</button>' : ''}</div>`; }
-  else if (m === 'local') h = `${tc}<div class="row"><label>FEN</label><input type="text" id="fen" placeholder="비우면 기본 배치" value="${esc(pick.fen)}"></div><div class="row"><button class="go" data-go>대국 시작</button></div>`;
-  else if (m === 'watch') h = `<h2>백</h2>${botGrid('b', pick.bot)}<h2>흑</h2>${botGrid('b2', pick.bot2)}<div class="row"><button class="go" data-go>관전 시작</button></div>`;
-  else h = `<div class="row"><label>이름</label><input type="text" id="nm" maxlength="16" placeholder="대국에 표시할 이름" value="${esc(cfg.name)}"></div><div class="row"><label>시간</label>${seg('tc', ['3+2', '5+3', '10+5', '15+10'].map((k) => [k, k]), pick.tc === '무제한' ? (pick.tc = '5+3') : pick.tc)}</div><div class="row"><button class="go" data-q>자동 매칭</button><button data-mk>초대 방 만들기</button></div><div class="row"><label>초대 코드</label><input type="text" id="code" maxlength="6" autocomplete="off" placeholder="6자리"><button data-j>참가</button></div>`;
-  $('#setup').innerHTML = h + `<div class="row">${sv.moves?.length ? '<button data-res>이어하기</button>' : ''}<button data-cx>기물 도감</button><button data-set>설정</button></div>`;
-}
-$('#menu').addEventListener('click', (e) => { stage.snd.unlock(); const t = (e.target as HTMLElement).closest('button'); if (!t) return; const d = t.dataset; stage.snd.ui(); if ('m' in d) { pick.mode = d.m as Mode; menu(); } else if ('b' in d) { pick.bot = +d.b!; menu(); } else if ('b2' in d) { pick.bot2 = +d.b2!; menu(); } else if ('c' in d) { pick.color = d.c as any; menu(); } else if ('tc' in d) { pick.tc = d.tc!; menu(); } else if ('go' in d) launch(); else if ('reset' in d) { cfg.raid = 0; save(); menu(); } else if ('set' in d) settings(); else if ('cx' in d) codex('wk'); else if ('res' in d) resume(); else if ('q' in d) online({ t: 'queue' }); else if ('mk' in d) online({ t: 'create' }); else if ('j' in d) online({ t: 'join', code: ($('#code') as HTMLInputElement).value }); });
-$('#menu').addEventListener('input', (e) => { const t = e.target as HTMLInputElement; if (t.id === 'nm') { cfg.name = t.value; save(); } if (t.id === 'fen') pick.fen = t.value.trim(); });
-function resume() { const s = store.get<any>('game', {}); const f = (id: string) => BOTS.find((b) => b.id === id); void begin({ mode: s.mode, me: s.me, bots: { ...(s.w ? { w: f(s.w) } : {}), ...(s.b ? { b: f(s.b) } : {}) }, names: s.names, fen: s.start, moves: s.moves, clock: s.clock ?? undefined }).then(() => { inc = s.inc; }); }
-function codex(k: string) { $('#menu').hidden = true; const c = $('#codex'); c.hidden = false; stage.inset(0, 400); const l = LORE[k], sq = { k: 'e', q: 'd', r: 'a', b: 'c', n: 'b', p: 'e' }[k[1] as Kind]! + (k[0] === 'w' ? (k[1] === 'p' ? 2 : 1) : k[1] === 'p' ? 7 : 8); c.innerHTML = `<button data-x>메뉴로</button><div class="grid">${(['k', 'q', 'r', 'b', 'n', 'p'] as Kind[]).flatMap((p) => (['w', 'b'] as Side[]).map((s) => `<button data-k="${s + p}" aria-pressed="${s + p === k}">${LORE[s + p].n}</button>`)).join('')}</div><h2>${l.n}</h2><p>${FACTION[k[0] as Side]}의 ${ROLE[k[1] as Kind]}. ${l.t}</p><dl><dt>이동</dt><dd>${l.m}</dd><dt>공격</dt><dd>${l.a}</dd><dt>방어</dt><dd>${l.d}</dd></dl>`; stage.spotlight(sq); }
-$('#codex').onclick = (e) => { const d = (e.target as HTMLElement).dataset; if ('x' in d) home(); else if (d.k) codex(d.k); };
-function settings() {
-  const R = (l: string, id: string, o: [string, string][], v: string) => `<div class="row"><label>${l}</label>${seg(id, o, v)}</div>`; dlg(`<h2>설정</h2>${R('화질', 'q', [['high', '높음'], ['mid', '중간'], ['low', '낮음']], cfg.q)}${R('하늘', 'mood', Object.entries(MOODS).map(([k, m]) => [k, m.name]), cfg.mood)}${R('연출', 'pace', [['1', '영화'], ['2', '빠름'], ['99', '끔']], String(cfg.pace))}${R('전투 시점', 'cine', [['1', '자동 접근'], ['', '고정']], cfg.cine ? '1' : '')}${R('형세 막대', 'ev', [['1', '표시'], ['', '숨김']], cfg.evalbar ? '1' : '')}<div class="row"><label>음량</label><input id="vol" type="range" min="0" max="1" step="0.05" value="${cfg.vol}" style="flex:1;padding:0"></div>${R('바람 소리', 'wind', [['1', '켜기'], ['', '끄기']], cfg.wind ? '1' : '')}<div class="row"><label>대전 서버</label><input type="text" id="srv" placeholder="비우면 현재 주소 사용" value="${esc(cfg.server)}"></div><div class="row end"><button class="go" id="ok">닫기</button></div>`);
-  $('#ok').onclick = () => { closeDlg(); if (mode) { draw(); if (cfg.evalbar && mode !== 'online') void evaluate(turnId); } }; ($('#vol') as HTMLInputElement).oninput = (e) => { cfg.vol = +(e.target as HTMLInputElement).value; apply(); }; ($('#srv') as HTMLInputElement).oninput = (e) => { cfg.server = (e.target as HTMLInputElement).value.trim(); save(); };
-  $('#dlg').onclick = (e) => { const d = (e.target as HTMLElement).dataset; if (d.q) { cfg.q = d.q as Quality; stage.setQuality(cfg.q); } else if (d.mood) { cfg.mood = d.mood; stage.world.setMood(cfg.mood); } else if (d.pace) cfg.pace = +d.pace; else if ('cine' in d) cfg.cine = !!d.cine; else if ('ev' in d) cfg.evalbar = !!d.ev; else if ('wind' in d) cfg.wind = !!d.wind; else return; apply(); settings(); };
-}
-function apply() { stage.pace = cfg.pace; stage.cinematic = cfg.cine; stage.snd.set(cfg.vol, cfg.wind); save(); }
+  onSetting((k) => {
+    (k === 'sfx' || k === 'ambient' || k === 'muted' ? apply.master : apply[k])?.();
+    if (k === 'lang') {
+      setLang(cfg.lang);
+      document.title = t('app.title');
+      relabel();
+      if (homeShown()) renderHome();
+      else if (game.mode) renderPlay();
+      if (settingsOpen()) openSettings();
+    } else if (k === 'muted') renderDock();
+    else if (k === 'legal' || k === 'arrows' || k === 'premove') game.decorate();
+    else if (k === 'notation') renderPanel();
+    else if (k === 'evalbar' || k === 'lines') {
+      game.refreshLab();
+      renderEval();
+    } else if (k === 'raid' && homeShown()) renderHome();
+  });
 
-// ------------------------------------------------------------------ online
-const net = new Net(() => cfg.server || (import.meta as any).env.VITE_SERVER || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`, {
-  wait: (m) => { dlg(`<h2>상대를 찾는 중</h2><p>${esc(m.tc)} 대국을 기다리는 사람과 자동으로 연결합니다.</p><div class="row end"><button id="no">취소</button></div>`); $('#no').onclick = () => { net.send({ t: 'cancel' }); closeDlg(); }; },
-  room: (m) => { dlg(`<h2>초대 방</h2><p>상대에게 아래 코드를 전달하십시오. 참가하면 바로 시작합니다.</p><p class="code">${esc(m.code)}</p><div class="row end"><button id="no">방 닫기</button></div>`); $('#no').onclick = () => { net.send({ t: 'cancel' }); closeDlg(); }; },
-  start: (m) => { const same = mode === 'online' && !over && m.moves.length && m.moves.slice(0, hist.length).join() === hist.map(uci).join() && me === m.color; if (same) { for (const u of m.moves.slice(hist.length)) commit(u, true); clock = m.clock; lastTick = performance.now(); peerUp = true; draw(); if (m.over) finish(m.over); return; } void begin({ mode: 'online', me: m.color, names: { w: m.white, b: m.black }, moves: m.moves, clock: m.clock }).then(() => { if (m.over) finish(m.over); }); },
-  move: (m) => { if (m.n > hist.length) commit(m.uci, true); clock = m.clock; lastTick = performance.now(); draw(); }, end: (m) => { clock = m.clock; finish({ res: m.res, why: m.why }); }, peer: (m) => { peerUp = m.on; draw(); if (!m.on && !over) toast('상대의 연결이 끊겼습니다. 45초 동안 기다립니다.'); }, link: () => toast('연결이 끊겨 다시 접속하고 있습니다.'),
-  draw: () => { dlg('<h2>무승부 제안</h2><p>상대가 무승부를 제안했습니다.</p><div class="row end"><button id="no">거절</button><button class="go" id="ok">수락</button></div>'); $('#no').onclick = () => { net.send({ t: 'nodraw' }); closeDlg(); }; $('#ok').onclick = () => { net.send({ t: 'draw' }); closeDlg(); }; }, nodraw: () => toast('상대가 제안을 거절했습니다.'), rematch: () => toast('상대가 재대국을 원합니다.'), error: (m) => toast(m.msg), gone: () => { net.done(); if (mode === 'online' && !over) { toast('서버에서 대국을 찾을 수 없습니다.'); home(); } },
-});
-async function online(m: Record<string, unknown>) { try { await net.connect(); net.send({ ...m, tc: pick.tc, name: cfg.name }); } catch { dlg('<h2>대전 서버에 연결할 수 없습니다</h2><p>온라인 대전에는 함께 제공되는 서버가 필요합니다. 저장소에서 npm start로 서버를 실행하거나, 설정의 대전 서버에 주소를 입력하십시오.</p><div class="row end"><button class="go" id="ok">확인</button></div>'); $('#ok').onclick = closeDlg; } }
+  // ---- actions
+  initActions();
+  actions.menu = () => {
+    if (game.mode === 'online' && !game.over) return confirmLeave(showHome);
+    if (game.link) leaveOnline();
+    showHome();
+  };
+  actions.undo = () => game.undo();
+  actions.hint = () => void game.askHint();
+  actions.resign = () => confirmDialog(t('hud.resign'), t('hud.resignAsk'), t('hud.resign'), () => game.resign(), true);
+  actions.draw = () => game.offerDraw();
+  actions.analyse = () => {
+    if (game.live && !game.over && game.mode !== 'watch')
+      confirmDialog(t('hud.analyse'), t('lab.stopAsk'), t('hud.analyse'), () => game.toAnalysis());
+    else game.toAnalysis();
+  };
+  actions.review = (d) => {
+    closeDialog(true);
+    if (game.review.state === 'done' && game.mode === 'analysis' && !d.again) {
+      ui.tab = 'review';
+      renderPanel();
+    } else void game.startReview();
+  };
+  actions.muteToggle = () => void setSetting('muted', !cfg.muted);
+  initInput({ flip, menu: () => actions.menu({}, document.body, new Event('click')) });
+  addEventListener('resize', layout);
+  setInterval(() => game.tick(), 100);
 
-setInterval(() => { if (!clock || over || !mode) return; const n = performance.now(), d = n - lastTick; lastTick = n; if (hist.length < 2) return; const c = g.turn(); clock[c] = Math.max(0, clock[c] - d); const el = $(`time[data-c="${c}"]`); if (el) { el.textContent = fmt(clock[c]); el.classList.toggle('low', clock[c] < 20000); } if (clock[c] <= 0 && mode !== 'online') { const o: Side = c === 'w' ? 'b' : 'w', bare = [...boardOf(g).values()].filter((x) => x[0] === o).length === 1; finish({ res: bare ? 'd' : o, why: bare ? '시간 초과, 기물 부족' : '시간 초과' }); } }, 100);
+  // ---- updates
+  let told = false;
+  onUpdateChange(() => {
+    if (homeShown()) renderHome();
+    if (settingsOpen()) openSettings();
+    if (updateState().available && !told && !homeShown() && (!game.live || game.over)) {
+      told = true;
+      toast(updateBanner(), { label: t('update.now'), run: () => actions.update({}, document.body, new Event('click')) });
+    }
+  });
+  initUpdates();
 
-// ------------------------------------------------------------------ boot
-stage.onSlow = () => { const n = ({ high: 'mid', mid: 'low' } as Record<string, Quality>)[cfg.q]; if (n) { cfg.q = n; stage.setQuality(n); save(); toast('부드러운 화면을 위해 화질을 낮췄습니다. 설정에서 되돌릴 수 있습니다.'); } };
-(async () => {
-  try { await stage.load((k) => { $('#bar').style.width = k * 100 + '%'; }); } catch (e) { console.error(e); $('#loadmsg').textContent = '모델을 불러오지 못했습니다. 새로고침해 주십시오.'; return; }
-  const Q = new URLSearchParams(location.search); if (Q.has('q')) cfg.q = Q.get('q') as Quality; stage.setQuality(cfg.q); stage.world.setMood(cfg.mood); apply(); await stage.setBoard(boardOf(new Chess())); stage.inset(460, 0); stage.setView('orbit'); menu(); stage.start(); $('#menu').hidden = false; $('#load').style.opacity = '0'; setTimeout(() => ($('#load').hidden = true), 800); document.documentElement.dataset.ready = '1';
-  if ('serviceWorker' in navigator && location.protocol === 'https:' && (import.meta as any).env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => {});
-})();
-(window as any).simoom = { stage, cfg, state: () => ({ fen: g.fen(), moves: hist.map(uci), over, mode, at, clock, evalNow }), begin, commit, BOTS };
+  // ---- first screen
+  await stage.setBoard(startBoard());
+  showHome();
+  stage.start();
+  const bootEl = $('#boot');
+  bootEl.classList.add('done');
+  setTimeout(() => {
+    bootEl.hidden = true;
+  }, 700);
+
+  // An invitation link (#join=CODE) or a game interrupted moments ago takes over from the menu.
+  const invite = () => {
+    const m = /[#&]join=([A-Za-z0-9]{6,12})\b/.exec(location.hash);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname + location.search);
+    if (game.mode === 'online' && !game.over) return true;
+    if (game.mode) showHome();
+    pick.tab = 'online';
+    renderHome();
+    acceptInvite(m[1]);
+    return true;
+  };
+  addEventListener('hashchange', invite);
+  if (!invite() && onlineFresh()) void resumeOnline();
+
+  // Hosted previews reload the page when a new version is published: hand the game on the board across that reload.
+  const hot = (
+    window as unknown as { claude?: { hot?: { snapshot?(f: () => unknown): void; ready?(f: (d: unknown) => void): void; data?: unknown } } }
+  ).claude?.hot;
+  hot?.snapshot?.(() => ({ game: game.snapshot() }));
+  const restore = (d: unknown) => {
+    const saved = Game.readResume((d as { game?: unknown } | null)?.game);
+    if (saved && !game.mode) resumeGame(saved);
+  };
+  if (hot?.ready) hot.ready(restore);
+  else if (hot?.data) restore(hot.data);
+
+  if (TARGET === 'web' && !desktop)
+    addEventListener('beforeunload', (e) => {
+      if (game.mode === 'online' && !game.over) e.preventDefault();
+    });
+  // Test hook, enabled only by a local storage flag or in development.
+  if (import.meta.env.DEV || store.get('dev.hook'))
+    (window as unknown as { simoom: unknown }).simoom = { stage, game, cfg, setSetting, actions, showHome };
+  document.documentElement.dataset.ready = '1';
+}
+void boot();
