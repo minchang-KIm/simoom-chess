@@ -1,0 +1,11 @@
+<!doctype html><body style="margin:0;background:#000"><script type="module">
+import * as THREE from 'three';import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';import {statueMaterial} from '../src/materials.ts';
+const q=new URLSearchParams(location.search);const W=1500,H=850;const r=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});r.setSize(W,H);document.body.append(r.domElement);r.toneMapping=THREE.ACESFilmicToneMapping;r.shadowMap.enabled=true;
+const s=new THREE.Scene();s.background=new THREE.Color('#8d6a4c');s.environment=new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture;s.environmentIntensity=.35;
+const c=new THREE.PerspectiveCamera(24,W/H,.1,50);c.position.set(0,1.9,+(q.get('d')||7.6));c.lookAt(0,.62,0);
+const l=new THREE.DirectionalLight('#ffd9a8',4);l.position.set(3,4,4);l.castShadow=true;l.shadow.mapSize.set(2048,2048);l.shadow.camera.left=-4;l.shadow.camera.right=4;l.shadow.bias=-.0005;l.shadow.normalBias=.01;s.add(l);
+const g=new THREE.Mesh(new THREE.PlaneGeometry(40,40),new THREE.MeshStandardMaterial({color:'#6d543d',roughness:1}));g.rotation.x=-Math.PI/2;g.receiveShadow=true;s.add(g);
+const names=(q.get('n')||'w_pawn,w_rook,w_knight,w_bishop,w_queen,w_king').split(',');const t={value:1},sp=+(q.get('sp')||.98);
+await Promise.all(names.map(async(n,i)=>{const o=(await new GLTFLoader().loadAsync('/models/'+n+'.glb')).scene;const m=statueMaterial(n[0]=='b'?'b':'w',t);o.traverse(x=>{if(x.isMesh){x.material=m;x.castShadow=x.receiveShadow=true}});const sh=o.getObjectByName('shards');if(sh)sh.visible=false;o.position.x=(i-(names.length-1)/2)*sp;o.rotation.y=+(q.get('ry')||.45);s.add(o)}));
+r.render(s,c);document.title='ready';
+</script>

@@ -1,0 +1,39 @@
+{
+  "name": "simoom-chess",
+  "version": "1.0.0",
+  "description": "Animated 3D chess on an original desert world: Stockfish bots, online play, free camera.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "stockfish": "^19.0.2",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^8.7.2",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
+    "electron": "^45.8.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "scripts": {
+    "dev": "vite",
+    "server": "node server/index.mjs",
+    "build": "tsc -p . && vite build",
+    "start": "node server/index.mjs",
+    "test": "node --test test/*.test.mjs",
+    "assets": "python3 assets-src/build.py",
+    "engine": "node scripts/copy-engine.mjs",
+    "desktop": "npm run build && electron desktop/main.cjs",
+    "mobile:sync": "npm run build && cap sync"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
