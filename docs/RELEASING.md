@@ -4,15 +4,19 @@
 
 1. `package.json`의 `version`을 올리고(`npm version <x.y.z> --no-git-tag-version`), `CHANGELOG.md`에 같은 번호의 절을 추가합니다.
 2. `npm run lint && npm test`로 확인한 뒤 `main`에 올립니다.
-3. 태그를 만들어 올립니다.
+3. 릴리스를 시작합니다. 두 방법 중 하나를 씁니다.
+   - GitHub의 **Actions → Release → Run workflow**(브랜치 `main`)를 누릅니다. 릴리스와 태그 `v<버전>`이 함께 만들어집니다.
+   - 또는 태그를 직접 올립니다.
 
-   ```bash
-   git tag v1.2.0
-   git push origin v1.2.0
-   ```
+     ```bash
+     git tag v1.2.0
+     git push origin v1.2.0
+     ```
 
-4. `Release` 워크플로가 Windows, macOS, Linux, Android 패키지와 웹 묶음을 만들고 GitHub 릴리스로 공개합니다. 태그와 `package.json`의 버전이 다르면 중단됩니다.
+4. `Release` 워크플로가 Windows, macOS, Linux, Android 패키지와 웹 묶음을 만들고 GitHub 릴리스로 공개합니다. 태그와 `package.json`의 버전이 다르거나 `CHANGELOG.md`에 해당 절이 없으면 중단됩니다.
 5. 공개된 릴리스가 곧 업데이트 신호입니다. Windows와 Linux AppImage는 스스로 받아 교체하고, macOS·deb·Android는 앱 안에서 새 버전 안내와 내려받기 링크를 보여 줍니다.
+
+패키징 파일(`electron-builder.yml`, `desktop/`, `android/`, `scripts/` 등)을 고쳐 `main`에 올리면 `Packages` 워크플로가 네 플랫폼의 패키지를 미리 만들어 봅니다. 결과물은 해당 실행의 Artifacts에서 내려받아 시험할 수 있고, 릴리스로 공개되지는 않습니다.
 
 웹 사이트는 태그와 무관하게 `main`에 올릴 때마다 `Pages` 워크플로가 `gh-pages` 브랜치를 새 빌드로 바꿉니다. 열려 있던 화면은 새 빌드를 백그라운드로 받아 둔 뒤 "새로 고쳐 업데이트"를 안내합니다.
 
